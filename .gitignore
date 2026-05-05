@@ -1,0 +1,18 @@
+# Binários
+dns-parser
+*.o
+*.exe
+
+# Logs
+logs/
+*.log
+
+# Arquivos temporários
+*.swp
+*~
+*.pcap
+*.pcapng
+
+# IDE
+.vscode/
+.idea/
