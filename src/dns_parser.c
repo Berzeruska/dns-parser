@@ -39,6 +39,15 @@ typedef struct __attribute__((packed)) {
     uint16_t arcount;
 } DnsHdr;
 
+
+/* Leitura em ordem de rede byte a byte: o pacote não garante alinhamento,
+   e ler um uint16_t por ponteiro desalinhado é comportamento indefinido. */
+static uint16_t rd16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
+static uint32_t rd32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
 static const char *qtype_str(uint16_t t)
 {
     switch (t) {
@@ -116,13 +125,35 @@ void fmt_ts(const struct timespec *ts, char *buf, size_t bufsz)
 }
 
 /* ── Log simples em JSON (para análise posterior) ───────────────── */
+/* Escreve uma string JSON escapada. Nomes e TXT vêm da rede: sem escape,
+   um registro com aspas ou quebra de linha forjaria entradas no log. */
+void json_escape(FILE *fp, const char *s)
+{
+    fputc('"', fp);
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p == '"' || *p == '\\') { fputc('\\', fp); fputc(*p, fp); }
+        else if (*p < 0x20 || *p == 0x7F) fprintf(fp, "\\u%04x", *p);
+        else fputc(*p, fp);
+    }
+    fputc('"', fp);
+}
+
+/* Troca bytes de controle por '.', para um TXT malicioso não mandar
+   sequências de escape ANSI ao terminal de quem está analisando. */
+void sanitize_printable(char *s)
+{
+    for (unsigned char *p = (unsigned char *)s; *p; p++)
+        if (*p < 0x20 || *p == 0x7F) *p = '.';
+}
+
 void log_json(FILE *fp, const Packet *pkt, const char *type, const char *data)
 {
     char ts[32];
     fmt_ts(&pkt->ts, ts, sizeof(ts));
-    fprintf(fp, "{\"ts\":\"%s\",\"src\":\"%s\",\"dst\":\"%s\","
-                "\"type\":\"%s\",\"data\":\"%s\"}\n",
-            ts, pkt->src_ip, pkt->dst_ip, type, data);
+    fprintf(fp, "{\"ts\":\"%s\",\"src\":\"%s\",\"dst\":\"%s\",\"type\":\"%s\",\"data\":",
+            ts, pkt->src_ip, pkt->dst_ip, type);
+    json_escape(fp, data);
+    fputs("}\n", fp);
     fflush(fp);
 }
 
@@ -167,11 +198,12 @@ void analyze_dns(const Packet *pkt, FILE *logfp)
         if (c <= 0) break;
         ptr += c;
         if (ptr + 4 > pay + plen) break;
-        uint16_t qtype = ntohs(*(uint16_t *)ptr); ptr += 2;
+        uint16_t qtype = rd16(ptr); ptr += 2;
         ptr += 2; /* qclass */
+        if (logfp && !is_res) log_json(logfp, pkt, "DNS_QUERY", name);
+        sanitize_printable(name);
         printf(C_MAGENTA "║" C_RESET "  ?" C_BOLD " %s" C_RESET
                " [%s]\n", name, qtype_str(qtype));
-        if (logfp && !is_res) log_json(logfp, pkt, "DNS_QUERY", name);
     }
 
     /* Answers */
@@ -181,10 +213,10 @@ void analyze_dns(const Packet *pkt, FILE *logfp)
         ptr += c;
         if (ptr + 10 > pay + plen) break;
 
-        uint16_t type  = ntohs(*(uint16_t *)ptr); ptr += 2;
+        uint16_t type  = rd16(ptr); ptr += 2;
         ptr += 2; /* class */
-        uint32_t ttl   = ntohl(*(uint32_t *)ptr);  ptr += 4;
-        uint16_t rdlen = ntohs(*(uint16_t *)ptr);  ptr += 2;
+        uint32_t ttl   = rd32(ptr);  ptr += 4;
+        uint16_t rdlen = rd16(ptr);  ptr += 2;
 
         if (ptr + rdlen > pay + plen) break;
 
@@ -201,18 +233,19 @@ void analyze_dns(const Packet *pkt, FILE *logfp)
         } else if (type == 16 && rdlen > 0) {
             /* Registro TXT: primeiro byte é o comprimento da string */
             uint8_t tl = ptr[0];
-            size_t cp = (tl < rdlen && tl < sizeof(rdata)-1) ? tl : rdlen-1;
+            size_t cp = (tl < rdlen) ? tl : (size_t)rdlen - 1;  /* tl <= 255 < sizeof(rdata) */
             memcpy(rdata, ptr+1, cp);
             rdata[cp] = '\0';
         } else {
             snprintf(rdata, sizeof(rdata), "[%u bytes]", rdlen);
         }
 
+        if (logfp) log_json(logfp, pkt, "DNS_ANSWER", rdata);
+        sanitize_printable(name);
+        sanitize_printable(rdata);
         printf(C_MAGENTA "║" C_RESET "  → " C_BOLD "%s" C_RESET
                " = " C_CYAN "%s" C_RESET " [%s TTL=%us]\n",
                name, rdata, qtype_str(type), ttl);
-
-        if (logfp) log_json(logfp, pkt, "DNS_ANSWER", rdata);
         ptr += rdlen;
     }
 

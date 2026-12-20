@@ -32,8 +32,17 @@ static void packet_handler(u_char *user, const struct pcap_pkthdr *hdr,
     if (ntohs(eth->ether_type) != ETHERTYPE_IP)
         return;
 
+    /* Tudo que vem do pacote é dado de terceiros: confira contra o que foi
+       capturado (caplen) antes de ler, nunca contra o que o pacote diz. */
+    size_t caplen = hdr->caplen;
+    if (caplen < sizeof(struct ether_header) + sizeof(struct ip))
+        return;
+
     ip_hdr = (struct ip *)(packet + sizeof(struct ether_header));
     ip_header_len = ip_hdr->ip_hl * 4;
+    if (ip_header_len < 20 ||
+        caplen < sizeof(struct ether_header) + (size_t)ip_header_len + sizeof(struct udphdr))
+        return;
 
     if (ip_hdr->ip_p != IPPROTO_UDP)
         return;
@@ -46,9 +55,12 @@ static void packet_handler(u_char *user, const struct pcap_pkthdr *hdr,
         return;
 
     payload = (u_char *)udp_hdr + sizeof(struct udphdr);
-    int payload_len = ntohs(udp_hdr->uh_ulen) - sizeof(struct udphdr);
+    int payload_len = (int)ntohs(udp_hdr->uh_ulen) - (int)sizeof(struct udphdr);
+    size_t captured = caplen - (size_t)(payload - packet);
     if (payload_len <= 0)
         return;
+    if ((size_t)payload_len > captured)   /* uh_ulen mente: usa só o capturado */
+        payload_len = (int)captured;
 
     Packet pkt;
     pkt.ts.tv_sec = hdr->ts.tv_sec;

@@ -15,4 +15,5 @@ logs/
 
 # IDE
 .vscode/
-.idea/
+.idea/build/
+build_test_dns

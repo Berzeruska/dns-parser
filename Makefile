@@ -9,7 +9,7 @@ BIN = dns-parser
 SRCS = $(wildcard $(SRC_DIR)/*.c)
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
 
-.PHONY: all clean run
+.PHONY: all clean run test
 
 all: $(BIN)
 
@@ -27,3 +27,9 @@ clean:
 
 run: $(BIN)
 	sudo ./$(BIN) -i $(INTERFACE)
+
+# Testes sem libpcap e sem rede, com AddressSanitizer e UBSan ligados.
+test:
+	$(CC) -Wall -Wextra -Iinclude -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+		src/dns_parser.c tests/test_dns.c -o build_test_dns
+	./build_test_dns

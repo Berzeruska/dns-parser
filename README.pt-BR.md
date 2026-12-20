@@ -45,6 +45,16 @@ sudo ./dns-parser -i eth0        # ou: make run INTERFACE=eth0
 
 A captura exige root (ou `CAP_NET_RAW`). Em outro terminal, um `dig example.com` aparece no rastro. O log em JSON (uma linha por evento) vai para `logs/dns.log`.
 
+## 🧪 Testes
+
+```bash
+make test    # sem libpcap e sem rede; compilado com AddressSanitizer e UBSan
+```
+
+- Um TXT malicioso (aspas, quebra de linha, ESC) continua texto escapado e não forja linhas no log JSON
+- Ponteiro de compressão apontando para si mesmo termina
+- 20.000 pacotes aleatórios e truncados sem nenhuma leitura fora do buffer
+
 ## ⚠️ Limites conhecidos
 
 - Só IPv4 sobre Ethernet (sem transporte IPv6, sem VLAN)

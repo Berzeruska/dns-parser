@@ -47,6 +47,16 @@ src/dns_parser.c    DNS header, name decompression, records, JSON log
 Makefile            build/, -Wall -Wextra -O2
 ```
 
+## Tests
+
+```bash
+make test    # no libpcap or network needed; built with AddressSanitizer + UBSan
+```
+
+- A malicious TXT record (quotes, newline, ESC) stays escaped text and cannot forge JSON log lines
+- A self-referencing compression pointer terminates
+- 20,000 random and truncated packets run without a single out-of-bounds read
+
 ## Known limits
 
 - IPv4 over Ethernet only (no IPv6 transport, no VLAN tags)
